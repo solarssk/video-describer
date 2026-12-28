@@ -15,6 +15,7 @@ SCHEMA_VERSION = 2
 FOOTER_SEPARATOR = "---"
 REQUIRED_FOOTER_KEYS = {"source", "uuid", "batch", "processed", "model"}
 ALLOWED_STATUSES = {"pending", "in_progress", "done", "skipped", "error"}
+_TOKEN_LIMIT_KEYS = {"max_tokens_video", "max_tokens_photo"}
 _SECRET_KEYS = (
     "api_key",
     "webhook_url",
@@ -35,6 +36,9 @@ def redact_secrets(value):
         redacted = {}
         for key, item in value.items():
             key_text = str(key).lower()
+            if key_text in _TOKEN_LIMIT_KEYS and isinstance(item, int) and not isinstance(item, bool):
+                redacted[key] = item
+                continue
             if any(secret_key in key_text for secret_key in _SECRET_KEYS):
                 continue
             redacted[key] = redact_secrets(item)

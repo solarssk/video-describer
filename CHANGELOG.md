@@ -18,6 +18,7 @@ All notable changes to Video Describer are documented here.
 
 ### 🐛 Fixed
 
+- Reading or resetting settings preserves video and photo token limits when saving the form.
 - Whisper uses the configured transcription language.
 - Empty OpenAI responses produce a clear error.
 - A batch can start from a selection without an explicit path.
