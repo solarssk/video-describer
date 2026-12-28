@@ -14,6 +14,7 @@ Usage:
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -36,6 +37,7 @@ class MediaSelection:
 # In-process registry (single-process app, no persistence needed)
 # ---------------------------------------------------------------------------
 
+_lock = threading.Lock()
 _REGISTRY: dict[str, MediaSelection] = {}
 _TTL_SECONDS: float = 3600.0  # selections expire after 1 hour of inactivity
 
@@ -47,27 +49,38 @@ def register(paths: list[Path], source: Literal['picker', 'manual'] = 'picker') 
     HTTP endpoints only receive the token and look up paths via :func:`lookup`.
     """
     sel_id = str(uuid.uuid4())
-    _REGISTRY[sel_id] = MediaSelection(
+    selection = MediaSelection(
         id=sel_id,
         paths=tuple(paths),
         created_at=time.monotonic(),
         source=source,
     )
-    _evict_expired()
+    with _lock:
+        _evict_expired()
+        _REGISTRY[sel_id] = selection
     return sel_id
 
 
 def lookup(sel_id: str) -> list[Path] | None:
     """Return the Path list for *sel_id*, or ``None`` if unknown/expired."""
-    sel = _REGISTRY.get(sel_id)
-    if sel is None:
+    if not isinstance(sel_id, str):
         return None
-    return list(sel.paths)
+    with _lock:
+        sel = _REGISTRY.get(sel_id)
+        if sel is None:
+            return None
+        now = time.monotonic()
+        if now - sel.created_at >= _TTL_SECONDS:
+            del _REGISTRY[sel_id]
+            return None
+        _REGISTRY[sel_id] = MediaSelection(sel.id, sel.paths, now, sel.source)
+        return list(sel.paths)
 
 
 def clear() -> None:
     """Remove all registrations (used in tests)."""
-    _REGISTRY.clear()
+    with _lock:
+        _REGISTRY.clear()
 
 
 # ---------------------------------------------------------------------------

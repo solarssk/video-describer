@@ -82,7 +82,7 @@
     <div class="field">
       <label for="path" data-i18n="form.path.label">Folder or file</label>
       <div class="input-with-btn">
-        <input type="text" id="path" name="path" data-i18n-attr-placeholder="form.path.placeholder" placeholder="Select folder or file..." oninput="onPathChange()">
+        <input type="text" id="path" name="path" data-i18n-attr-placeholder="form.path.placeholder" placeholder="Select folder or file..." {% if manual %}oninput="onPathChange()" onchange="loadPathInfo()"{% else %}readonly{% endif %}>
         <button class="btn-pick" onclick="pickFolder()" data-i18n-attr-title="form.path.folder_title" data-i18n="form.path.folder_btn" title="Pick folder">📁 Folder</button>
         <button class="btn-pick" onclick="pickFile()" data-i18n-attr-title="form.path.file_title" data-i18n="form.path.file_btn" title="Pick file">🎬 File</button>
       </div>

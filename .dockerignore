@@ -8,3 +8,13 @@ batch_state.json
 logs/
 tools/*.o
 tools/macos_path_picker
+
+venv/
+.venv/
+.env
+.env.*
+*.pem
+*.key
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/

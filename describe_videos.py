@@ -1009,8 +1009,10 @@ def find_media(paths: list, file_filter: Optional[list] = None) -> list:
         elif path.is_dir():  # lgtm[py/path-injection]
             # Resolve to break CodeQL taint chain — path is user-selected, intentional for local app
             safe_path = Path(os.path.realpath(str(path)))
-            for f in sorted(safe_path.rglob('*')):
-                if f.is_dir():
+            candidates = (f for f in safe_path.rglob('*')
+                          if f.suffix.lower() in VIDEO_EXTENSIONS or f.suffix.lower() in IMAGE_EXTENSIONS)
+            for f in sorted(candidates):
+                if f.is_symlink() or not f.is_file():
                     continue
                 if f.name.startswith('._'):
                     continue

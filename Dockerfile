@@ -20,6 +20,7 @@ USER appuser
 # To expose the server on the network pass -e BIND_HOST=0.0.0.0 at runtime.
 # Omitting the variable keeps the safe default (127.0.0.1 — localhost only).
 
+ENV MEDIA_ROOT=/media
 EXPOSE 5555
 
 CMD ["python3", "web_app.py"]

@@ -523,13 +523,26 @@ function getSelectedFiles() {
   return selected;
 }
 
-let pathInfoTimer = null;
 function onPathChange() {
-  selectedPaths = null;  // manual path edit clears multi-file selection
+  selectedPaths = null;
   selectionId = null;
-  if (pathInfoTimer) clearTimeout(pathInfoTimer);
-  pathInfoTimer = setTimeout(loadPathInfo, 500);
+  $('path-info').replaceChildren();
+  $('path-info').style.display = 'none';
   updateStartEnabled();
+}
+
+async function ensureSelection() {
+  if (selectionId) return selectionId;
+  const path = $('path').value.trim();
+  const res = await fetch('/select', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({path}),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  if (path !== $('path').value.trim() || selectedPaths) throw new Error('Selection changed');
+  selectionId ||= data.selection_id;
+  return selectionId;
 }
 
 async function loadPathInfo() {
@@ -540,11 +553,10 @@ async function loadPathInfo() {
     return;
   }
   try {
-    const infoUrl = selectionId
-      ? '/folder-info?selection_id=' + encodeURIComponent(selectionId)
-      : '/folder-info?path=' + encodeURIComponent(path);
-    const res = await fetch(infoUrl);
+    const id = await ensureSelection();
+    const res = await fetch('/folder-info?selection_id=' + encodeURIComponent(id));
     const data = await res.json();
+    if (id !== selectionId) return;
     if (data.error) {
       infoEl.innerHTML = `<span class="path-info-err">⚠ ${escHtml(data.error)}</span>`;
       infoEl.style.display = 'block';
@@ -937,10 +949,17 @@ function handleMsg(msg) {
 }
 
 // ── Start / stop ──────────────────────────────────────────
-function startProcessing(resumeExtra = {}, callbacks = {}) {
+async function startProcessing(resumeExtra = {}, callbacks = {}) {
   const path = $('path').value.trim();
   if (!path && !selectedPaths) { alert(t('alerts.provide_path')); return; }
 
+  try {
+    await ensureSelection();
+  } catch (error) {
+    alert(error.message);
+    callbacks.onError?.();
+    return;
+  }
   // Resume always uses /start — convert mode must not intercept a batch resume
   const isResume = Object.keys(resumeExtra).some(k => k.startsWith('resume_'));
   const convertMode = !isResume && !!$('convert_existing')?.checked;
@@ -949,13 +968,7 @@ function startProcessing(resumeExtra = {}, callbacks = {}) {
   const context = ctxEl.value.trim() || ctxEl.placeholder || '';
 
   const config = {
-    // Prefer server-side selection_id; fall back to raw path for manual entry
-    ...(selectionId
-      ? { selection_id: selectionId, path: selectedPaths ? selectedPaths[0] : path }
-      : {
-          path: selectedPaths ? selectedPaths[0] : path,
-          ...(selectedPaths && selectedPaths.length > 1 ? { paths: selectedPaths } : {}),
-        }),
+    selection_id: selectionId,
     people:         getPeopleString(),
     context:        context,
     interval:       parseInt($('interval').value) || 5,
@@ -987,12 +1000,7 @@ function startProcessing(resumeExtra = {}, callbacks = {}) {
   const endpoint = convertMode ? '/convert' : '/start';
   const body = convertMode
     ? JSON.stringify({
-        ...(selectionId
-          ? { selection_id: selectionId, path: selectedPaths ? selectedPaths[0] : path }
-          : {
-              path: selectedPaths ? selectedPaths[0] : path,
-              ...(selectedPaths && selectedPaths.length > 1 ? { paths: selectedPaths } : {}),
-            }),
+        selection_id: selectionId,
         output_dir: null,
         overwrite_sidecars: !!$('overwrite_sidecars')?.checked,
         backup_sidecars:    !!$('backup_sidecars')?.checked,
@@ -1526,10 +1534,9 @@ function resumeBatch() {
   const cfg = s.config;
   // Restore form fields from saved config
   // Restore path / multi-file selection from saved config
-  // Note: selection_id is not restored (in-process registry cleared on restart)
-  // so we fall back to raw path/paths strings for resume.
-  selectionId = null;
+  selectionId = cfg.selection_id;
   if (cfg.paths && cfg.paths.length > 1) {
+    $('path').value = '';
     selectedPaths = cfg.paths;
     showMultiFileInfo(cfg.paths);
   } else {
@@ -1544,7 +1551,7 @@ function resumeBatch() {
   $('generate_summary').checked = cfg.generate_summary !== false;
   if (cfg.whisper_model) $('whisper_model').value = cfg.whisper_model;
   onTranscribeChange();
-  loadPathInfo();
+  if (!selectedPaths) loadPathInfo();
   // Start with resume offset — pass saved people/files directly so they
   // aren't rebuilt from the form (which may not be fully restored yet)
   startProcessing({

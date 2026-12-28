@@ -8,6 +8,16 @@ All notable changes to Video Describer are documented here.
 
 ---
 
+## [0.5.0] - 2026-12-28
+
+- Web preview, processing and conversion require a selection ID. Manual entry requires MEDIA_ROOT. Use localhost or 127.0.0.1 for the UI.
+- Fixed batch saving after native selection and restored selections on resume.
+- Expire inactive selections on access and reject cross-origin browser requests.
+- Filter unrelated files before sorting directory scans and skip file symlinks.
+- Group routine dependency updates, refresh OpenAI and CI actions, and avoid duplicate feature-branch scans.
+
+---
+
 ## [0.4.8] - 2026-12-28
 
 ### 🔒 Security
