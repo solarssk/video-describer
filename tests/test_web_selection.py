@@ -48,6 +48,19 @@ class WebSelectionTests(unittest.TestCase):
             self.assertEqual(media_selection.lookup(token), [folder])
             self.assertEqual(self.client.get('/folder-info', query_string={'selection_id': token}).json['count'], 0)
 
+    def test_manual_nested_selection(self):
+        folder = self.root / 'day 1'
+        folder.mkdir()
+        clip = folder / 'sample.mp4'
+        clip.touch()
+        (self.root / 'alias').symlink_to(folder, target_is_directory=True)
+        with patch.dict(os.environ, {'MEDIA_ROOT': str(self.root)}):
+            for name in ('day 1/sample.mp4', str(clip)):
+                token = self.client.post('/select', json={'path': name}).json['selection_id']
+                self.assertEqual(media_selection.lookup(token), [clip])
+            for name in ('alias/sample.mp4', 'day 1/../clip.mp4', 'missing'):
+                self.assertEqual(self.client.post('/select', json={'path': name}).status_code, 400)
+
     def test_expiry_without_registration(self):
         with patch('media_selection.time.monotonic', side_effect=[0, 0, 3500, 3700, 7301]):
             token = media_selection.register([self.clip])

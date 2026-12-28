@@ -363,8 +363,20 @@ def select_manual():
         return jsonify(error='Choose media with the picker'), 400
     try:
         base = Path(root).resolve(strict=True)
-        target = (base / raw).resolve()
-        if target.is_relative_to(base) and (target.is_file() or target.is_dir()):
+        # Use the submitted names only for comparison. Every filesystem
+        # operation uses an entry discovered under the configured directory.
+        relative = Path(raw)
+        if relative.is_absolute():
+            relative = relative.relative_to(base)
+        target = base
+        for part in relative.parts:
+            if part == '..':
+                raise ValueError('Parent traversal')
+            child = next((entry for entry in target.iterdir() if entry.name == part), None)
+            if child is None or child.is_symlink():
+                raise ValueError('Unknown media entry')
+            target = child
+        if target.is_file() or target.is_dir():
             return jsonify(selection_id=media_selection.register([target], source='manual'))
     except (OSError, ValueError, RuntimeError):
         pass
