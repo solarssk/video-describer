@@ -86,3 +86,40 @@ jobs:
         timeout-minutes: 22
         run: xcrun swiftc tools/macos_path_picker.swift -O -o "$RUNNER_TEMP/macos_path_picker"
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+
+  security-summary:
+    name: Open security alerts
+    needs: [analyze-python-js, analyze-swift, swift-scope]
+    if: >-
+      !cancelled() && needs.analyze-python-js.result == 'success' &&
+      needs.swift-scope.result == 'success' &&
+      (needs.analyze-swift.result == 'success' || needs.analyze-swift.result == 'skipped') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      - name: Count open alerts without printing findings
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          count_open() {
+            local area="$1" filter="$2" counts total
+            if counts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/$area/alerts?state=open&per_page=100$filter" --jq 'length' 2>/dev/null); then
+              total=$(jq -se ' if length > 0 then add else error("empty response") end' <<< "$counts")
+              echo "$area$filter open: $total" | tee -a "$GITHUB_STEP_SUMMARY"
+              if (( total > 0 )); then
+                echo "::warning::Review $area alerts in the repository Security tab."
+              fi
+            else
+              echo "$area$filter unavailable with the workflow token" | tee -a "$GITHUB_STEP_SUMMARY"
+              if [[ "$area" == code-scanning ]]; then exit 1; fi
+            fi
+          }
+          count_open code-scanning '&ref=refs/heads/main'
+          count_open code-scanning ''
+          count_open dependabot ''
+          count_open secret-scanning ''
