@@ -10,7 +10,7 @@ on:
 
 concurrency:
   group: codeql-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
   analyze-python-js:
@@ -36,7 +36,6 @@ jobs:
 
   swift-scope:
     name: Check Swift changes
-    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -44,16 +43,23 @@ jobs:
       scan: ${{ steps.changes.outputs.scan }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: github.event_name == 'pull_request'
+        if: github.event_name != 'schedule'
         with:
           fetch-depth: 2
           persist-credentials: false
       - id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
-          # Compare the PR merge commit with its base. Scan on main, schedule or any diff error.
+          # Use the full push range or the PR merge base. Missing history,
+          # multi-commit pushes outside the shallow checkout and weekly runs scan by default.
           scan=true
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
-             git diff --quiet --no-renames HEAD^1 HEAD -- '*.swift' 'Package.resolved'; then
+          base="$BEFORE"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            base=HEAD^1
+          fi
+          if [[ -n "$base" ]] && git rev-parse --verify --quiet "$base^{commit}" >/dev/null &&
+             git diff --quiet --no-renames "$base" HEAD -- '*.swift' 'Package.resolved'; then
             scan=false
           fi
           echo "scan=$scan" >> "$GITHUB_OUTPUT"
@@ -63,6 +69,7 @@ jobs:
     needs: swift-scope
     if: needs.swift-scope.outputs.scan == 'true'
     runs-on: macos-latest
+    timeout-minutes: 30
     permissions:
       security-events: write
       contents: read
@@ -76,5 +83,6 @@ jobs:
           build-mode: manual
           queries: security-extended
       - name: Compile the macOS picker as the application does
+        timeout-minutes: 22
         run: xcrun swiftc tools/macos_path_picker.swift -O -o "$RUNNER_TEMP/macos_path_picker"
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
