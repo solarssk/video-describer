@@ -496,6 +496,7 @@ function showMultiFileInfo(paths) {
 function onFileToggle(checkbox) {
   const li = checkbox.closest('li');
   li.classList.toggle('deselected', !checkbox.checked);
+  updateStartEnabled();
   // Update summary header count
   const list = document.getElementById('path-file-list');
   if (!list) return;
@@ -598,7 +599,7 @@ async function loadPathInfo() {
           const safeName = escHtml(f.name);
           const inputId = `path-file-${idx}`;
           html += `<li data-filename="${safeName}">` +
-            `<input type="checkbox" id="${inputId}" name="selected_files" checked onchange="onFileToggle(this)">` +
+            `<input type="checkbox" id="${inputId}" name="selected_files" checked ${data.has_more ? 'disabled' : ''} onchange="onFileToggle(this)">` +
             `<label class="file-name" for="${inputId}">${icon} ${safeName}</label>` +
             `<span class="file-size">${escHtml(f.size)}</span>` +
             `</li>`;
@@ -611,6 +612,7 @@ async function loadPathInfo() {
       }
       infoEl.innerHTML = html;
     }
+    updateStartEnabled();
     infoEl.style.display = 'block';
   } catch (e) {
     infoEl.innerHTML = `<span class="path-info-err">⚠ ${escHtml(e.message)}</span>`;
@@ -681,13 +683,18 @@ function hasEnabledNleFormats() {
   });
 }
 
+function noFilesChecked() {
+  const list = $('path-file-list');
+  return list && !list.querySelector('input:checked');
+}
+
 function updateStartEnabled() {
   if (activelyProcessing) return;  // locked during processing
   const path = $('path').value.trim();
   const convertMode = !!$('convert_existing')?.checked;
 
   let reason = '';
-  if (!path && !selectedPaths) {
+  if ((!path && !selectedPaths) || noFilesChecked()) {
     reason = t('tooltip.start_no_path');
   } else if (convertMode) {
     if (!hasEnabledNleFormats()) reason = t('convert.warn_no_formats');
@@ -962,6 +969,7 @@ async function startProcessing(resumeExtra = {}, callbacks = {}) {
   }
   // Resume always uses /start — convert mode must not intercept a batch resume
   const isResume = Object.keys(resumeExtra).some(k => k.startsWith('resume_'));
+  if (!isResume && noFilesChecked()) return;
   const convertMode = !isResume && !!$('convert_existing')?.checked;
 
   const ctxEl = $('context');
@@ -1001,6 +1009,7 @@ async function startProcessing(resumeExtra = {}, callbacks = {}) {
   const body = convertMode
     ? JSON.stringify({
         selection_id: selectionId,
+        files: config.files,
         output_dir: null,
         overwrite_sidecars: !!$('overwrite_sidecars')?.checked,
         backup_sidecars:    !!$('backup_sidecars')?.checked,

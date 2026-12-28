@@ -11,6 +11,7 @@ All notable changes to Video Describer are documented here.
 ## [0.5.0] - 2026-12-28
 
 - Web preview, processing and conversion require a selection ID. Manual entry requires MEDIA_ROOT. Use localhost or 127.0.0.1 for the UI.
+- Prevent empty checkbox selections from processing the entire folder and apply file filters during conversion. Partial previews show a read-only list.
 - Fixed batch saving after native selection and restored selections on resume.
 - Expire inactive selections on access and reject cross-origin browser requests.
 - Filter unrelated files before sorting directory scans and skip file symlinks.
