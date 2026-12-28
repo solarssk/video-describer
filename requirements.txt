@@ -1,7 +1,7 @@
 anthropic~=2.25
 flask~=3.1
 google-generativeai>=0.8.6
-openai>=3.5.0
+openai>=3.76.1
 psutil~=7.2
 waitress>=3.0.2,<3.1
 
