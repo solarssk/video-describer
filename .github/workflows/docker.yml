@@ -2,14 +2,21 @@ name: Docker
 
 on:
   push:
+    branches: [main]
+    paths: [.github/release-target]
     tags:
       - "v*"
+
+concurrency:
+  group: publish-video-describer
+  cancel-in-progress: false
 
 jobs:
   build:
     name: Build and push to GHCR
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
       packages: write
 
@@ -17,11 +24,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      - name: Select a tested main commit or an existing tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            read -r tag target < .github/release-target
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            test "$target" = "$(git rev-parse HEAD^1)"
+            git diff --exit-code "$target" HEAD -- . ':!.github' ':!CONTRIBUTING.md'
+            checks=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=push&branch=main&head_sha=$target&per_page=100")
+            for name in CI CodeQL 'Verify standard'; do
+              jq -e --arg name "$name" '[.workflow_runs[] | select(.name == $name)][0].conclusion == "success"' <<< "$checks"
+            done
+            git switch --detach "$target"
+            refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag")
+            jq -e --arg ref "refs/tags/$tag" 'all(.[]; .ref != $ref)' <<< "$refs"
+          else
+            tag="$GITHUB_REF_NAME"
+            target=$(git rev-parse HEAD)
+          fi
+          test "$tag" = "v$(cat VERSION)"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "RELEASE_SHA=$target" >> "$GITHUB_ENV"
 
       - name: Verify the release version and extract notes before publishing
         run: |
           set -euo pipefail
-          test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
           awk -v heading="[$(cat VERSION)]" '
             $1 == "##" && found {exit}
             $1 == "##" && $2 == heading {found=1; next}
@@ -35,8 +67,8 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ env.RELEASE_TAG }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.RELEASE_TAG }}
             type=raw,value=latest
 
       - name: Build release image
@@ -46,7 +78,9 @@ jobs:
           context: .
           load: true
           tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            org.opencontainers.image.revision=${{ env.RELEASE_SHA }}
 
       - name: Check packaged version and application files
         env:
@@ -71,22 +105,28 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$TAGS"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            grep -Fx "ghcr.io/$GITHUB_REPOSITORY:${RELEASE_TAG#v}" <<< "$TAGS"
+          fi
           while IFS= read -r tag; do
             test "$(docker image inspect --format '{{.Id}}' "$tag")" = "$IMAGE"
             docker push "$tag"
+            docker manifest inspect "$tag" >/dev/null
           done <<< "$TAGS"
 
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view "${GITHUB_REF_NAME}" &>/dev/null; then
-            gh release edit "${GITHUB_REF_NAME}" \
-              --title "${GITHUB_REF_NAME}" \
-              --notes-file /tmp/changelog.md
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            gh release create "$RELEASE_TAG" --target "$RELEASE_SHA" \
+              --title "$RELEASE_TAG" --notes-file /tmp/changelog.md
+          elif gh release view "$RELEASE_TAG" &>/dev/null; then
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file /tmp/changelog.md
           else
-            gh release create "${GITHUB_REF_NAME}" \
-              --title "${GITHUB_REF_NAME}" \
-              --notes-file /tmp/changelog.md \
-              --verify-tag
+            gh release create "$RELEASE_TAG" --verify-tag \
+              --title "$RELEASE_TAG" --notes-file /tmp/changelog.md
           fi
+          gh release view "$RELEASE_TAG" --json url,tagName,isDraft,isPrerelease
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = false
