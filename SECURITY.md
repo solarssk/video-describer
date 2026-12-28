@@ -17,7 +17,7 @@ Or reach out directly via email if you prefer.
 
 ## Scope
 
-This tool runs locally on your machine and never exposes a public endpoint. The main things worth reporting:
+The app binds to loopback by default and has no authentication. Keep the port private. The main things worth reporting:
 
 - API keys leaking through logs or output files
 - Unsafe handling of file paths from user input
@@ -28,18 +28,17 @@ This tool runs locally on your machine and never exposes a public endpoint. The 
 - Issues in third-party dependencies (report those upstream; Dependabot will handle updates here)
 - Theoretical vulnerabilities without a realistic attack path on a local-only tool
 
-## CodeQL `py/path-injection` — known triaged findings
+## Media access in 0.5
 
-video-describer is a local macOS desktop tool served on `localhost`. The user intentionally selects their own media folders via a native macOS file picker (NSOpenPanel).
+The native picker registers selections on the server. Preview, start and
+conversion require a selection ID. IDs expire after an hour of inactivity.
+Resuming a saved batch creates a fresh ID from the local manifest.
 
-Starting with v0.4.4, the primary picker flow uses a server-side **selection registry** — the UI sends a `selection_id` token, not a raw filesystem path, to processing endpoints. CodeQL sees this registry flow as clean.
+Manual entry is available only when MEDIA_ROOT is set. Use a dedicated,
+trusted directory. This setting limits manual input only. It does not
+sandbox the CLI, native picker, saved batches or output writes. Keep
+config.json and batch_state.json private and restrict write access to
+the application and media directories.
 
-Three legacy compatibility paths remain and are intentionally kept:
-
-- **CLI usage** — `python describe_videos.py /path/to/media`
-- **Manual path entry** in the local UI (typed directly, no picker)
-- **Backward compatibility** with local tooling that posts `{"path": "..."}` directly
-
-CodeQL flags these as `py/path-injection`. They have been individually triaged and dismissed in the Security tab (alerts #41, #42 as *false positive*; #44, #45 as *won't fix*) with audit comments. The rule remains enabled globally so future unexpected path injection issues are still detected.
-
-A follow-up task for v0.5 will consider separating CLI raw paths from web UI paths and optionally requiring `selection_id` for all web endpoints.
+Docker sets MEDIA_ROOT to /media. If binding to all interfaces inside
+the container, publish the port only on the host's loopback interface.
