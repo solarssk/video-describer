@@ -144,7 +144,9 @@ def mark_file(files: list, source_path: Path, status: str,
 def build_batch_state(config: dict, files: list, usage: dict,
                       batch_id: str, timestamp: Optional[str] = None) -> dict:
     """Build the persisted schema v2 batch state."""
-    safe_config = redact_secrets(config)
+    # Opaque IDs and Path objects are scoped to this process.
+    safe_config = redact_secrets({k: v for k, v in config.items()
+                                  if k not in ('_resolved_paths', 'selection_id')})
     counts = counts_from_files(files)
     state = {
         "schema_version": SCHEMA_VERSION,

@@ -15,6 +15,24 @@ It works on common camera and phone video formats backed by ffmpeg, including Go
 
 ---
 
+## Local use in 0.5
+
+Open the app on localhost or 127.0.0.1. Use **Folder** or **File** on macOS.
+Press **Shift + Command + G** in the picker to paste a path. To enable typing
+in the web form, launch with `MEDIA_ROOT="/Volumes/Camera" ./app.sh`. Enter
+a path relative to that folder or an absolute path inside it. The CLI still
+accepts paths directly. Folder scans skip symbolic links to files.
+
+The web API now requires a picker or manual selection ID for preview,
+processing and conversion. Pick again after an hour of inactivity. Resume
+recreates a selection from the local batch manifest after restart.
+
+For Docker, mount a trusted writable media folder at `/media`, set
+`BIND_HOST=0.0.0.0` inside the container and publish only
+`-p 127.0.0.1:5555:5555`. Type `.` for the whole mount. The UI has no
+login. Keep it local and use only trusted media directories. Back up
+config.json and batch_state.json before replacing a container.
+
 ## 📄 What the output looks like
 
 ```

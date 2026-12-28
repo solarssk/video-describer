@@ -43,6 +43,17 @@ class RunConversionTests(unittest.TestCase):
             self.assertEqual(done['errors'], 0)
             self.assertTrue((p / 'clip.mp4.fcpxml').exists())
 
+    def test_conversion_respects_file_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('one.mp4', 'two.mp4'):
+                (root / name).touch()
+                (root / (name + '.txt')).write_text('00:01 first marker\n')
+            events = self._run(root, files=['two.mp4'])
+            self.assertEqual(self._done(events)['processed'], 1)
+            self.assertFalse((root / 'one.mp4.fcpxml').exists())
+            self.assertTrue((root / 'two.mp4.fcpxml').exists())
+
     def test_skips_file_without_existing_txt(self):
         """A video with no .txt is counted as skipped, no error."""
         with tempfile.TemporaryDirectory() as tmp:

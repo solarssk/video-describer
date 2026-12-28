@@ -57,7 +57,7 @@ class ApiKeyHandlingTests(unittest.TestCase):
                 patch.dict(web_app.os.environ, {}, clear=True), \
                 patch('web_app.config_loader.load_config', return_value=cfg):
             response = web_app.app.test_client().post('/start', json={
-                'path': media_dir,
+                'selection_id': web_app.media_selection.register([Path(media_dir)]),
                 'analyze_images': True,
                 'transcribe': False,
                 'api_key': 'sk-ant-legacy-inline',
@@ -120,12 +120,12 @@ class ApiKeyHandlingTests(unittest.TestCase):
                 patch('web_app._run_processing', side_effect=wait_for_release):
             client = web_app.app.test_client()
             first = client.post('/start', json={
-                'path': media_dir,
+                'selection_id': web_app.media_selection.register([Path(media_dir)]),
                 'analyze_images': True,
                 'transcribe': False,
             })
             second = client.post('/start', json={
-                'path': media_dir,
+                'selection_id': web_app.media_selection.register([Path(media_dir)]),
                 'analyze_images': True,
                 'transcribe': False,
             })

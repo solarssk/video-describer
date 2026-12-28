@@ -996,7 +996,7 @@ def run_conversion(config: dict, emit_fn, stop_event: threading.Event) -> None:
         return
 
     input_paths = config.get('_resolved_paths') or config.get('paths') or [config['path']]
-    media = find_media(input_paths)
+    media = find_media(input_paths, file_filter=config.get('files'))
     if not media:
         first = Path(input_paths[0]).name if isinstance(input_paths[0], str) else input_paths[0].name
         emit_fn({'type': 'error', 'text': f"No video/photo files found in: {first}"})

@@ -103,6 +103,20 @@ class _QuietAccessLogFilter(logging.Filter):
 logging.getLogger('werkzeug').addFilter(_QuietAccessLogFilter())
 
 app = Flask(__name__)
+app.config['TRUSTED_HOSTS'] = ['localhost', '127.0.0.1', '[::1]']
+
+
+@app.before_request
+def check_origin():
+    """Only the local UI may initiate browser requests."""
+    origin = request.headers.get('Origin')
+    if (origin and origin != request.host_url.rstrip('/')) or (
+        request.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site')
+    ):
+        return jsonify(error='Local requests only'), 403
+    return None
+
+
 
 # ── Log folder + daily rotation ──────────────────────────────────────────────
 # logs/app.log  — INFO+,  rotated daily, kept 30 days  (user-facing)
@@ -312,7 +326,7 @@ def index():
     """Render the main web application page."""
     return render_template('index.html',
                            whisper_available=WHISPER_AVAILABLE,
-                           version=VERSION)
+                           version=VERSION, manual=bool(os.environ.get('MEDIA_ROOT')))
 
 
 @app.route('/batch-state', methods=['GET'])
@@ -320,8 +334,14 @@ def batch_state():
     """Return saved batch resume state, or null when no state exists."""
     if BATCH_STATE_PATH.exists():
         try:
-            return jsonify(json.loads(BATCH_STATE_PATH.read_text(encoding='utf-8')))
-        except (OSError, json.JSONDecodeError):
+            state = json.loads(BATCH_STATE_PATH.read_text(encoding='utf-8'))
+            cfg = state['config']
+            paths = cfg.get('paths') or [cfg['path']]
+            if not isinstance(paths, list) or not all(isinstance(v, str) and v for v in paths):
+                return jsonify(None)
+            cfg['selection_id'] = media_selection.register([Path(v) for v in paths])
+            return jsonify(state)
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError):
             pass
     return jsonify(None)
 
@@ -333,22 +353,59 @@ def batch_state_discard():
     return jsonify({'ok': True})
 
 
+@app.post('/select')
+def select_manual():
+    """Allow manual entry only inside an operator-configured media directory."""
+    root = os.environ.get('MEDIA_ROOT')
+    data = request.get_json(silent=True)
+    raw = data.get('path') if isinstance(data, dict) else None
+    if not root or not isinstance(raw, str) or not raw.strip():
+        return jsonify(error='Choose media with the picker'), 400
+    try:
+        base = Path(root).resolve(strict=True)
+        # Use the submitted names only for comparison. Every filesystem
+        # operation uses an entry discovered under the configured directory.
+        relative = Path(raw)
+        if relative.is_absolute():
+            relative = relative.relative_to(base)
+        target = base
+        for part in relative.parts:
+            if part == '..':
+                raise ValueError('Parent traversal')
+            child = next((entry for entry in target.iterdir() if entry.name == part), None)
+            if child is None or child.is_symlink():
+                raise ValueError('Unknown media entry')
+            target = child
+        if target.is_file() or target.is_dir():
+            return jsonify(selection_id=media_selection.register([target], source='manual'))
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return jsonify(error='Select an existing path inside MEDIA_ROOT'), 400
+
+
+def _selection_config():
+    """Derive all source and output locations on the server."""
+    cfg = request.get_json(silent=True)
+    if not isinstance(cfg, dict) or cfg.get('output_dir') or any(
+        key in cfg for key in ('path', 'paths', 'paths[]', '_resolved_paths')
+    ):
+        return None
+    paths = media_selection.lookup(cfg.get('selection_id'))
+    if not paths:
+        return None
+    cfg['path'] = str(paths[0])
+    cfg['paths'] = [str(p) for p in paths]
+    cfg['_resolved_paths'] = paths
+    return cfg
+
+
 @app.route('/start', methods=['POST'])
 def start():
     """Start a background processing batch from the submitted payload."""
     global is_processing, log_buffer, results_buffer, total_files_global, progress_global
-    config = request.json or {}
-
-    # Resolve paths: prefer server-side selection_id, fall back to raw path strings
-    sel_id = config.get('selection_id', '').strip()
-    if sel_id:
-        resolved_paths = media_selection.lookup(sel_id)
-        if not resolved_paths:
-            return jsonify({'error': 'Selection expired — please pick files again'}), 400
-        # Store resolved Path objects; processor will use these directly
-        config['_resolved_paths'] = resolved_paths
-    elif not config.get('path') and not config.get('paths'):
-        return jsonify({'error': 'Please provide a folder or file path'}), 400
+    config = _selection_config()
+    if not config:
+        return jsonify(error='Invalid or expired selection. Pick media again.'), 400
 
     # Both features default to ON for backward compat with old form payloads
     analyze_images = config.get('analyze_images', True)
@@ -414,16 +471,9 @@ def stop():
 def convert():
     """Generate NLE sidecar files for already-processed media without re-running AI."""
     global is_processing, log_buffer, results_buffer, total_files_global, progress_global
-    config = request.json or {}
-
-    sel_id = config.get('selection_id', '').strip()
-    if sel_id:
-        resolved_paths = media_selection.lookup(sel_id)
-        if not resolved_paths:
-            return jsonify({'error': 'Selection expired — please pick files again'}), 400
-        config['_resolved_paths'] = resolved_paths
-    elif not config.get('path') and not config.get('paths'):
-        return jsonify({'error': 'Please provide a folder or file path'}), 400
+    config = _selection_config()
+    if not config:
+        return jsonify(error='Invalid or expired selection. Pick media again.'), 400
 
     with _start_lock:
         if is_processing:
@@ -656,35 +706,16 @@ def _folder_info_multi(paths: list[Path]) -> dict:
 
 @app.route('/folder-info')
 def folder_info():
-    """Returns info about a given path: how many files, what types.
-
-    Accepts (in priority order):
-      ?selection_id=<uuid>  — preferred; lookup server-side Path objects
-      ?path=<str>           — legacy single path (still supported)
-      ?paths[]=<str>&...    — legacy multi-path (still supported)
-    """
+    """Preview a server-side media selection."""
+    if set(request.args) != {'selection_id'}:
+        return jsonify(error='Expected selection_id'), 400
     try:
-        # --- resolve paths from request, never touching raw strings as Path sinks ---
-        sel_id = request.args.get('selection_id', '').strip()
-        if sel_id:
-            resolved = media_selection.lookup(sel_id)
-            if resolved is None:
-                return jsonify({'error': 'Selection expired or not found — pick again'}), 404
-            # resolved is list[Path] from server-side registry — no taint from request
-            if len(resolved) > 1 or (resolved and resolved[0].is_file()):
-                return jsonify(_folder_info_multi(resolved))
-            p = resolved[0]
-        else:
-            # Legacy fallback: raw path strings from request (kept for manual entry)
-            multi_raw = request.args.getlist('paths[]')
-            path_raw = (request.args.get('path') or '').strip()
-            if multi_raw:
-                resolved = [Path(s) for s in multi_raw]  # lgtm[py/path-injection]
-                return jsonify(_folder_info_multi(resolved))
-            if not path_raw:
-                return jsonify({'error': 'No path provided'}), 400
-            p = Path(path_raw).resolve()  # lgtm[py/path-injection]
-
+        resolved = media_selection.lookup(request.args['selection_id'])
+        if not resolved:
+            return jsonify(error='Selection expired or not found'), 404
+        if len(resolved) > 1 or resolved[0].is_file():
+            return jsonify(_folder_info_multi(resolved))
+        p = resolved[0]
         if not p.exists():
             return jsonify({'error': 'Path does not exist'}), 404
 
