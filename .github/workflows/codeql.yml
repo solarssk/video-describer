@@ -8,6 +8,10 @@ on:
   schedule:
     - cron: "0 4 * * 1"
 
+concurrency:
+  group: codeql-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   analyze-python-js:
     name: Analyze (${{ matrix.language }})
@@ -23,17 +27,41 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@v3
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           languages: ${{ matrix.language }}
           queries: security-extended
-      - uses: github/codeql-action/autobuild@v3
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+
+  swift-scope:
+    name: Check Swift changes
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      scan: ${{ steps.changes.outputs.scan }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: changes
+        run: |
+          # Compare the PR merge commit with its base. Scan on main, schedule or any diff error.
+          scan=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+             git diff --quiet --no-renames HEAD^1 HEAD -- '*.swift' 'Package.resolved'; then
+            scan=false
+          fi
+          echo "scan=$scan" >> "$GITHUB_OUTPUT"
 
   analyze-swift:
     name: Analyze (swift)
-    # macOS runner is slow — run only on main branch pushes, PRs to main, and weekly schedule
-    if: github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main')
+    needs: swift-scope
+    if: needs.swift-scope.outputs.scan == 'true'
     runs-on: macos-latest
     permissions:
       security-events: write
@@ -42,9 +70,11 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@v3
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           languages: swift
+          build-mode: manual
           queries: security-extended
-      - uses: github/codeql-action/autobuild@v3
-      - uses: github/codeql-action/analyze@v3
+      - name: Compile the macOS picker as the application does
+        run: xcrun swiftc tools/macos_path_picker.swift -O -o "$RUNNER_TEMP/macos_path_picker"
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7

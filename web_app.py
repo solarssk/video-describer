@@ -950,6 +950,13 @@ def version():
     return jsonify({'version': VERSION})
 
 
+def _public_config():
+    """Return the settings safe to send to the configuration form."""
+    cfg = redact_secrets(config_loader.load_config())
+    cfg.pop('connectors', None)
+    return cfg
+
+
 @app.route('/config', methods=['GET'])
 def config_get():
     """Return current config, defaults, prompt, and prompt presets.
@@ -957,8 +964,7 @@ def config_get():
     API keys are intentionally excluded — they are served exclusively through
     /connectors which returns only masked values.
     """
-    cfg = redact_secrets(config_loader.load_config())
-    cfg.pop('connectors', None)
+    cfg = _public_config()
     return jsonify({
         'version': VERSION,
         'config': cfg,
@@ -1010,7 +1016,7 @@ def config_reset():
         config_loader.set_output_language(lang)
     return jsonify({
         'ok': True,
-        'config': config_loader.load_config(),
+        'config': _public_config(),
         'prompt': config_loader.load_system_prompt(),
     })
 

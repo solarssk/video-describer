@@ -13,6 +13,40 @@ class ApiKeyHandlingTests(unittest.TestCase):
     def setUp(self):
         web_app.is_processing = False
 
+    def test_settings_and_prompt_reset_return_only_public_config(self):
+        cfg = {'connectors': {'test': {'api_key': 'synthetic'}}, 'output_language': 'en'}
+        client = web_app.app.test_client()
+        with patch.object(web_app.config_loader, 'load_config', return_value=cfg), \
+                patch.object(web_app.config_loader, 'reset_system_prompt'), \
+                patch.object(web_app.config_loader, 'set_output_language'):
+            for response in (client.get('/config'), client.post('/config/reset', json={'what': 'prompt'})):
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.get_json()['config'], {'output_language': 'en'})
+                self.assertNotIn(b'synthetic', response.data)
+        self.assertIn('connectors', cfg)
+
+    def test_token_limits_survive_read_reset_and_save(self):
+        client = web_app.app.test_client()
+        loader = web_app.config_loader
+        with tempfile.TemporaryDirectory() as tmp, patch.object(loader, 'CONFIG_PATH', Path(tmp) / 'config.json'), \
+                patch.object(loader, 'load_system_prompt', return_value=''):
+            cfg = loader.load_defaults()
+            cfg['ai']['anthropic'].update(max_tokens_video=1234, max_tokens_photo=321,
+                                          access_token='synthetic', max_tokens_video_token='synthetic')
+            loader.save_config(cfg)
+            response = client.get('/config')
+            self.assertNotIn(b'synthetic', response.data)
+            settings = response.get_json()['config']['ai']['anthropic']
+            self.assertEqual(settings['max_tokens_video'], 1234)
+            self.assertEqual(settings['max_tokens_photo'], 321)
+
+            reset = client.post('/config/reset', json={'what': 'config'}).get_json()['config']
+            for provider in ('anthropic', 'openai', 'gemini'):
+                self.assertEqual(reset['ai'][provider]['max_tokens_video'], 2000)
+                self.assertEqual(reset['ai'][provider]['max_tokens_photo'], 500)
+            self.assertEqual(client.post('/config', json={'config': reset}).status_code, 200)
+            self.assertEqual(loader.load_config()['ai'], loader.load_defaults()['ai'])
+
     def test_start_rejects_legacy_inline_api_key(self):
         cfg = {
             'connectors': {'anthropic': {'api_key': ''}},
