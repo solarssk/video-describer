@@ -18,6 +18,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify the release version and extract notes before publishing
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+          awk -v heading="[$(cat VERSION)]" '
+            $1 == "##" && found {exit}
+            $1 == "##" && $2 == heading {found=1; next}
+            found && $0 != "---" {print}
+          ' CHANGELOG.md > /tmp/changelog.md
+          grep -q '[^[:space:]]' /tmp/changelog.md
+
       - name: Log in to GHCR
         uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567
         with:
@@ -42,12 +53,6 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-
-      - name: Extract changelog for this version
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          awk "/^## \[$VERSION\]/{found=1; next} found && /^## \[/{exit} found && !/^---$/{print}" \
-            CHANGELOG.md > /tmp/changelog.md
 
       - name: Create or update GitHub Release
         env:

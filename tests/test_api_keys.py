@@ -13,6 +13,18 @@ class ApiKeyHandlingTests(unittest.TestCase):
     def setUp(self):
         web_app.is_processing = False
 
+    def test_settings_and_prompt_reset_return_only_public_config(self):
+        cfg = {'connectors': {'test': {'api_key': 'synthetic'}}, 'output_language': 'en'}
+        client = web_app.app.test_client()
+        with patch.object(web_app.config_loader, 'load_config', return_value=cfg), \
+                patch.object(web_app.config_loader, 'reset_system_prompt'), \
+                patch.object(web_app.config_loader, 'set_output_language'):
+            for response in (client.get('/config'), client.post('/config/reset', json={'what': 'prompt'})):
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.get_json()['config'], {'output_language': 'en'})
+                self.assertNotIn(b'synthetic', response.data)
+        self.assertIn('connectors', cfg)
+
     def test_start_rejects_legacy_inline_api_key(self):
         cfg = {
             'connectors': {'anthropic': {'api_key': ''}},
